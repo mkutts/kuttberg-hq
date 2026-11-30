@@ -106,12 +106,12 @@ function TaskList() {
           </AppCard>
         )}
         renderItem={({ item }) => (
-          <AppCard style={styles.task} accessible accessibilityLabel={[item.title, names.get(item.workspaceId) ?? 'Workspace unavailable', item.dueDate ? dueLabel(item.dueDate, today) : null, item.priority !== 'normal' ? `${item.priority} priority` : null].filter(Boolean).join(', ')}>
+          <Pressable accessibilityRole="button" accessibilityLabel={`Open ${item.title}`} onPress={() => router.push({ pathname: '/task/[id]', params: { id: item.id } })}><AppCard style={styles.task} accessible accessibilityLabel={[item.title, names.get(item.workspaceId) ?? 'Workspace unavailable', item.dueDate ? dueLabel(item.dueDate, today) : null, item.priority !== 'normal' ? `${item.priority} priority` : null].filter(Boolean).join(', ')}>
             <AppText variant="cardTitle">{item.title}</AppText>
             <AppText variant="secondaryBody">{names.get(item.workspaceId) ?? 'Workspace unavailable'}</AppText>
             {item.dueDate && <AppText variant="caption" style={item.dueDate < today ? styles.overdue : undefined}>{dueLabel(item.dueDate, today)}</AppText>}
             {item.priority !== 'normal' && <AppText variant="caption">{item.priority === 'high' ? 'High priority' : 'Low priority'}</AppText>}
-          </AppCard>
+          </AppCard></Pressable>
         )}
       />
     </AppScreen>

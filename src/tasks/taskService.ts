@@ -48,6 +48,8 @@ export type CreateTaskInput = {
 };
 
 export type EditTaskInput = {
+  workspaceId?: string;
+  isInbox?: boolean;
   title?: string;
   description?: string | null;
   priority?: TaskPriority;
@@ -73,7 +75,10 @@ function failure<T>(code: TaskServiceErrorCode, message: string, retryable = fal
 function validDateOnly(value: string): boolean {
   if (!isoDate.test(value)) return false;
   const [year, month, day] = value.split('-').map(Number);
-  const date = new Date(Date.UTC(year, month - 1, day));
+  if (year < 1) return false;
+  const date = new Date(0);
+  date.setUTCHours(0, 0, 0, 0);
+  date.setUTCFullYear(year, month - 1, day);
   return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
 }
 
@@ -84,12 +89,13 @@ function validateTitle(value: string): TaskServiceError | null {
 }
 
 function validateInput(input: CreateTaskInput | EditTaskInput, creating: boolean): TaskServiceError | null {
-  if (creating && !('workspaceId' in input && input.workspaceId.trim())) return { code: 'validation', message: 'A workspace is required.', retryable: false };
+  if (creating && !('workspaceId' in input && input.workspaceId?.trim())) return { code: 'validation', message: 'A workspace is required.', retryable: false };
   if (creating && !('title' in input)) return { code: 'validation', message: 'Task title is required.', retryable: false };
   if ('title' in input && input.title !== undefined) {
     const titleError = validateTitle(input.title);
     if (titleError) return titleError;
   }
+  if ('workspaceId' in input && input.workspaceId !== undefined && !input.workspaceId.trim()) return { code: 'validation', message: 'A workspace is required.', retryable: false };
   if ('priority' in input && input.priority !== undefined && !taskPriorities.includes(input.priority)) {
     return { code: 'validation', message: 'Task priority is invalid.', retryable: false };
   }
@@ -223,7 +229,9 @@ export function createTaskService(getClient: () => SupabaseClient = getSupabaseC
     async updateTask(taskId: string, input: EditTaskInput): Promise<TaskResult<Task>> {
       const validation = validateInput(input, false);
       if (validation) return { ok: false, error: validation };
-      const patch: Record<string, string | null> = {};
+      const patch: Record<string, string | boolean | null> = {};
+      if (input.workspaceId !== undefined) patch.workspace_id = input.workspaceId;
+      if (input.isInbox !== undefined) patch.is_inbox = input.isInbox;
       if (input.title !== undefined) patch.title = input.title;
       if (input.description !== undefined) patch.description = input.description;
       if (input.priority !== undefined) patch.priority = input.priority;

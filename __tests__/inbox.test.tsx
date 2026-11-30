@@ -84,3 +84,31 @@ test('discards older responses and previous account data on switch and sign-out'
   await view.rerender(<InboxScreen />);
   expect(screen.queryByText('Other account')).toBeNull();
 });
+
+test('opens the selected task from either list', async () => {
+  const { router } = require('expo-router');
+  fetchTasks.mockResolvedValue(ok([task({ id: 'one' }), task({ id: 'two', title: 'Other', isInbox: false })]));
+  await render(<InboxScreen />);
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Open First task' })).toBeOnTheScreen());
+  await fireEvent.press(screen.getByRole('button', { name: 'Open First task' }));
+  expect(router.push).toHaveBeenCalledWith({ pathname: '/task/[id]', params: { id: 'one' } });
+  await fireEvent.press(screen.getByRole('radio', { name: 'All Tasks' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Open Other' }));
+  expect(router.push).toHaveBeenLastCalledWith({ pathname: '/task/[id]', params: { id: 'two' } });
+}, 60000);
+
+test.each(['Inbox', 'All Tasks'] as const)('returning to %s refreshes placement and edited title', async (mode) => {
+ await render(<InboxScreen />);
+ await waitFor(() => expect(screen.getByText('First task')).toBeOnTheScreen());
+ if (mode === 'All Tasks') await fireEvent.press(screen.getByRole('radio', { name: 'All Tasks' }));
+ await fireEvent.press(screen.getByRole('button', { name: 'Open First task' }));
+ fetchTasks.mockResolvedValueOnce(ok([task({ title: 'Edited task', isInbox: false })]));
+ await act(() => { mockFocus?.(); });
+ await waitFor(() => expect(fetchTasks).toHaveBeenCalledTimes(2));
+ await waitFor(() => expect(screen.queryByText('First task')).toBeNull());
+ if (mode === 'Inbox') {
+   expect(screen.queryByText('Edited task')).toBeNull();
+   await fireEvent.press(screen.getByRole('radio', { name: 'All Tasks' }));
+ }
+ expect(screen.getByText('Edited task')).toBeOnTheScreen();
+});

@@ -175,3 +175,15 @@ test('discards a response if the authenticated account changes while it is in fl
 // Compile-time assurance that the public result remains strongly typed for callers.
 const typedTask: Task = { id: 'id', workspaceId: 'workspace', createdBy: 'user', title: 'title', description: null, priority: 'normal', status: 'active', dueDate: null, isInbox: true, archivedAt: null, createdAt: '', updatedAt: '' };
 void typedTask;
+
+test('updates only supplied fields and reports denied or missing atomic writes', async () => {
+ const partial = setup([reply(taskRow({ title: 'Edited', description: 'Preserved' }))]);
+ expect(await partial.service.updateTask('task-1', { title: 'Edited' })).toMatchObject({ ok: true, data: { description: 'Preserved' } });
+ expect((partial.from.mock.results[0].value as Record<string, jest.Mock>).update).toHaveBeenCalledWith({ title: 'Edited' });
+ const denied = setup([reply(null, { code: '42501', status: 403 })]);
+ expect(await denied.service.updateTask('task-1', { title: 'Edited', workspaceId: 'forbidden', isInbox: false })).toMatchObject({ ok: false, error: { code: 'permission' } });
+ expect(denied.from).toHaveBeenCalledTimes(1);
+ expect((denied.from.mock.results[0].value as Record<string, jest.Mock>).update).toHaveBeenCalledWith({ title: 'Edited', workspace_id: 'forbidden', is_inbox: false });
+ const missing = setup([reply(null)]);
+ expect(await missing.service.updateTask('task-1', { title: 'Edited' })).toMatchObject({ ok: false, error: { code: 'notFound' } });
+});
