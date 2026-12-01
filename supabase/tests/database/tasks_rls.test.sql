@@ -1,7 +1,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = pg_catalog, public, extensions;
-select plan(56);
+select plan(58);
 
 insert into auth.users (id, email, is_anonymous) values
   ('30000000-0000-4000-8000-000000000001', 'matt-fixture@example.invalid', false),
@@ -63,6 +63,9 @@ select ok((select updated_at > '2000-01-01'::timestamptz from public.tasks
   where id = '40000000-0000-4000-8000-000000000001'), 'updated_at enforced');
 select throws_ok($sql$update public.tasks set id = gen_random_uuid()
   where id = '40000000-0000-4000-8000-000000000001'$sql$, '42501', null, 'task ID immutable');
+select throws_ok($sql$update public.tasks set status = 'completed', title = ' '
+  where id = '40000000-0000-4000-8000-000000000001'$sql$, '23514', null, 'failed transition rejected');
+select is((select count(*) from public.task_events where task_id = '40000000-0000-4000-8000-000000000001'), 0::bigint, 'failed transition creates no event');
 select lives_ok($sql$update public.tasks set status = 'completed'
   where id = '40000000-0000-4000-8000-000000000001'$sql$, 'complete directly with trigger');
 select is((select count(*) from public.task_events where task_id = '40000000-0000-4000-8000-000000000001'), 1::bigint, 'one completion event');

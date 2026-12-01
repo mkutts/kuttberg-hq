@@ -18,20 +18,20 @@ const fetchWorkspaces = jest.mocked(taskService.fetchWorkspaceOptions);
 beforeEach(() => { mockUser = 'user-a'; jest.resetAllMocks(); fetchTasks.mockResolvedValue(ok([task()])); fetchWorkspaces.mockResolvedValue(ok(workspaces)); });
 
 test('renders authorized Inbox tasks, workspace, dates and priority; filters inactive and non-Inbox tasks', async () => {
-  fetchTasks.mockResolvedValue(ok([task({ id: 'later', title: 'Later', dueDate: '2099-01-01', priority: 'high' }), task({ id: 'old', title: 'Overdue', dueDate: '2000-01-01' }), task({ id: 'none', title: 'No date' }), task({ id: 'outside', title: 'Organized', isInbox: false }), task({ id: 'done', title: 'Completed', status: 'completed' }), task({ id: 'archived', title: 'Archived', archivedAt: '2026-01-01' })]));
+  fetchTasks.mockResolvedValue(ok([task({ id: 'later', title: 'Later', dueDate: '2099-01-01', priority: 'high' }), task({ id: 'old', title: 'Overdue', dueDate: '2000-01-01' }), task({ id: 'none', title: 'No date' }), task({ id: 'outside', title: 'Organized', isInbox: false }), task({ id: 'done', title: 'Finished item', status: 'completed' }), task({ id: 'archived', title: 'Archived', archivedAt: '2026-01-01' })]));
   await render(<InboxScreen />);
   await waitFor(() => expect(fetchTasks).toHaveBeenCalled());
   expect(screen.getAllByText('Personal')).toHaveLength(3);
   expect(screen.getByText('High priority')).toBeOnTheScreen();
   expect(screen.getByText(/Overdue.*2000/)).toBeOnTheScreen();
   expect(screen.queryByText('Organized')).toBeNull();
-  expect(screen.queryByText('Completed')).toBeNull();
+  expect(screen.queryByText('Finished item')).toBeNull();
   expect(screen.queryByText('Archived')).toBeNull();
   const rows = screen.getAllByText(/Overdue|Later|No date/).filter((x) => ['Overdue', 'Later', 'No date'].includes(String(x.props.children)));
   expect(rows.map((x) => x.props.children)).toEqual(['Overdue', 'Later', 'No date']);
   await fireEvent.press(screen.getByRole('radio', { name: 'All Tasks' }));
   expect(screen.getByText('Organized')).toBeOnTheScreen();
-  expect(screen.queryByText('Completed')).toBeNull();
+  expect(screen.queryByText('Finished item')).toBeNull();
   expect(screen.queryByText('Archived')).toBeNull();
 }, 60000);
 
@@ -111,4 +111,28 @@ test.each(['Inbox', 'All Tasks'] as const)('returning to %s refreshes placement 
    await fireEvent.press(screen.getByRole('radio', { name: 'All Tasks' }));
  }
  expect(screen.getByText('Edited task')).toBeOnTheScreen();
+});
+
+
+test('Completed view contains only non-archived completed tasks and opens them', async () => {
+ fetchTasks.mockResolvedValue(ok([task(), task({ id: 'done', title: 'Finished item', status: 'completed' }), task({ id: 'arch', title: 'Hidden', status: 'completed', archivedAt: '2026-01-01' })]));
+ await render(<InboxScreen />); await waitFor(() => expect(screen.getByText('First task')).toBeOnTheScreen());
+ await fireEvent.press(screen.getByRole('radio', { name: 'Completed' }));
+ expect(screen.queryByText('First task')).toBeNull(); expect(screen.queryByText('Hidden')).toBeNull();
+ await fireEvent.press(screen.getByRole('button', { name: 'Open Finished item' }));
+ expect(require('expo-router').router.push).toHaveBeenCalledWith({ pathname: '/task/[id]', params: { id: 'done' } });
+});
+
+
+test.each([true, false])('refreshes completed and reopened task with Inbox placement %s', async (inbox) => {
+ await render(<InboxScreen />); await waitFor(() => expect(screen.getByText('First task')).toBeOnTheScreen());
+ fetchTasks.mockResolvedValueOnce(ok([task({ status: 'completed', isInbox: inbox })]));
+ await act(() => { mockFocus?.(); }); await waitFor(() => expect(screen.queryByText('First task')).toBeNull());
+ await fireEvent.press(screen.getByRole('radio', { name: 'All Tasks' })); expect(screen.queryByText('First task')).toBeNull();
+ await fireEvent.press(screen.getByRole('radio', { name: 'Completed' })); expect(screen.getByText('First task')).toBeOnTheScreen();
+ fetchTasks.mockResolvedValueOnce(ok([task({ isInbox: inbox })])); await act(() => { mockFocus?.(); });
+ await waitFor(() => expect(screen.queryByText('First task')).toBeNull());
+ await fireEvent.press(screen.getByRole('radio', { name: 'Inbox' }));
+ if (inbox) expect(screen.getByText('First task')).toBeOnTheScreen(); else expect(screen.queryByText('First task')).toBeNull();
+ await fireEvent.press(screen.getByRole('radio', { name: 'All Tasks' })); expect(screen.getByText('First task')).toBeOnTheScreen();
 });

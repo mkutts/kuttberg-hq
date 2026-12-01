@@ -10,7 +10,7 @@ import { AppText } from '../../src/components/ui/AppText';
 import { colors, radii, spacing } from '../../src/theme';
 import { taskService, type Task, type WorkspaceOption } from '../../src/tasks/taskService';
 
-type ViewMode = 'Inbox' | 'All Tasks';
+type ViewMode = 'Inbox' | 'All Tasks' | 'Completed';
 type Loaded = { tasks: Task[]; workspaces: WorkspaceOption[] };
 
 type State = { data: Loaded | null; loading: boolean; refreshing: boolean; error: string | null };
@@ -65,7 +65,7 @@ function TaskList() {
   }, [load]));
 
   const today = localDate();
-  const tasks = (state.data?.tasks ?? []).filter((task) => task.status === 'active' && !task.archivedAt && (mode === 'All Tasks' || task.isInbox))
+  const tasks = (state.data?.tasks ?? []).filter((task) => !task.archivedAt && (mode === 'Completed' ? task.status === 'completed' : task.status === 'active' && (mode === 'All Tasks' || task.isInbox)))
     .sort((a, b) => (a.dueDate ?? '9999-99-99').localeCompare(b.dueDate ?? '9999-99-99') || b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id));
   const names = new Map(state.data?.workspaces.map((workspace) => [workspace.id, workspace.name]));
 
@@ -84,7 +84,7 @@ function TaskList() {
             </View>
             <AppButton label="Capture a task" accessibilityHint="Open Quick Capture" onPress={() => router.push('/quick-capture')} />
             <View style={styles.switcher} accessibilityRole="radiogroup">
-              {(['Inbox', 'All Tasks'] as const).map((item) => (
+              {(['Inbox', 'All Tasks', 'Completed'] as const).map((item) => (
                 <Pressable key={item} accessibilityRole="radio" accessibilityState={{ checked: mode === item }} onPress={() => setMode(item)} style={[styles.tab, mode === item && styles.selected]}>
                   <AppText variant="buttonLabel">{item}</AppText>
                 </Pressable>
@@ -101,8 +101,8 @@ function TaskList() {
           </AppCard>
         ) : (
           <AppCard style={styles.message}>
-            <AppText variant="cardTitle">{mode === 'Inbox' ? 'Your Inbox is empty' : 'No active tasks'}</AppText>
-            <AppText variant="secondaryBody">{mode === 'Inbox' ? 'Capture a task to get started.' : 'Your active tasks will appear here.'}</AppText>
+            <AppText variant="cardTitle">{mode === 'Inbox' ? 'Your Inbox is empty' : mode === 'Completed' ? 'No completed tasks' : 'No active tasks'}</AppText>
+            <AppText variant="secondaryBody">{mode === 'Inbox' ? 'Capture a task to get started.' : mode === 'Completed' ? 'Completed tasks will appear here.' : 'Your active tasks will appear here.'}</AppText>
           </AppCard>
         )}
         renderItem={({ item }) => (

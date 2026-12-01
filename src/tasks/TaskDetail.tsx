@@ -1,16 +1,20 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Switch, TextInput, View } from 'react-native';
 import { AppButton } from '../components/ui/AppButton';
 import { AppCard } from '../components/ui/AppCard';
 import { AppScreen } from '../components/ui/AppScreen';
 import { AppText } from '../components/ui/AppText';
 import { colors, radii, spacing } from '../theme';
-import { taskPriorities, taskService, type Task, type TaskPriority, type WorkspaceOption } from './taskService';
+import { taskPriorities, taskService, type Task, type TaskEvent, type TaskPriority, type WorkspaceOption } from './taskService';
 
-type Service = Pick<typeof taskService, 'fetchTask' | 'fetchWorkspaceOptions' | 'updateTask'>;
+type Service = Pick<typeof taskService, 'fetchTask' | 'fetchWorkspaceOptions' | 'updateTask' | 'completeTask' | 'reopenTask' | 'fetchTaskEvents'>;
 type Props = { taskId: string; onBack: () => void; service?: Service };
 
-export function TaskDetail({ taskId, onBack, service = taskService }: Props) {
+export function TaskDetail(props: Props) {
+  return <TaskDetailContent key={props.taskId} {...props} />;
+}
+
+function TaskDetailContent({ taskId, onBack, service = taskService }: Props) {
   const [task, setTask] = useState<Task | null>(null);
   const [workspaces, setWorkspaces] = useState<WorkspaceOption[]>([]);
   const [title, setTitle] = useState('');
@@ -22,45 +26,81 @@ export function TaskDetail({ taskId, onBack, service = taskService }: Props) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [events, setEvents] = useState<TaskEvent[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(true);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const generation = useRef(0);
+  const historyGeneration = useRef(0);
   const [calendar, setCalendar] = useState(false);
   const [month, setMonth] = useState(() => { const d = new Date(); return { year: d.getFullYear(), month: d.getMonth() }; });
   const active = useRef(false);
   const busy = useRef(false);
 
+  const loadHistory = useCallback(async (request: number) => {
+    const historyRequest = ++historyGeneration.current;
+    setHistoryLoading(true); setHistoryError(null);
+    try {
+      const result = await service.fetchTaskEvents(taskId);
+      if (!active.current || generation.current !== request || historyGeneration.current !== historyRequest) return;
+      if (!result.ok) { setEvents([]); setHistoryError(result.error.message); }
+      else setEvents([...result.data].sort((a, b) => b.occurredAt.localeCompare(a.occurredAt) || a.id.localeCompare(b.id)));
+    } catch { if (active.current && generation.current === request && historyGeneration.current === historyRequest) { setEvents([]); setHistoryError('Unable to load activity. Please try again.'); } }
+    finally { if (active.current && generation.current === request && historyGeneration.current === historyRequest) setHistoryLoading(false); }
+  }, [service, taskId]);
+
   useEffect(() => {
     active.current = true;
+    const request = ++generation.current;
+    void loadHistory(request);
     void (async () => {
       try {
         const [t, w] = await Promise.all([service.fetchTask(taskId), service.fetchWorkspaceOptions()]);
-        if (!active.current) return;
+        if (!active.current || generation.current !== request) return;
         if (!t.ok || !w.ok) { setError(!t.ok ? t.error.message : !w.ok ? w.error.message : 'Unable to load task.'); setLoading(false); return; }
         setTask(t.data); setTitle(t.data.title); setNotes(t.data.description ?? ''); setPriority(t.data.priority);
         setDueDate(t.data.dueDate ?? ''); setWorkspaceId(t.data.workspaceId); setInbox(t.data.isInbox); setWorkspaces(w.data);
         if (t.data.dueDate) { const [year, m] = t.data.dueDate.split('-').map(Number); setMonth({ year, month: m - 1 }); }
         setLoading(false);
-      } catch { if (active.current) { setError('Unable to load task. Please try again.'); setLoading(false); } }
+      } catch { if (active.current && generation.current === request) { setError('Unable to load task. Please try again.'); setLoading(false); } }
     })();
-    return () => { active.current = false; };
-  }, [service, taskId]);
+    return () => { active.current = false; generation.current += 1; };
+  }, [service, taskId, loadHistory]);
+
+
+  const transition = async () => {
+    if (busy.current || !task || task.archivedAt) return;
+    const request = generation.current;
+    busy.current = true; setSaving(true); setError(null); setNotice(null);
+    try {
+      const result = await (task.status === 'active' ? service.completeTask(taskId) : service.reopenTask(taskId));
+      if (!active.current || generation.current !== request) return;
+      if (!result.ok) { setError(result.error.message); return; }
+      setTask(result.data); setNotice(result.data.status === 'completed' ? 'Task completed.' : 'Task reopened.');
+      await loadHistory(request);
+    } catch { if (active.current && generation.current === request) setError('Unable to update task. Please try again.'); }
+    finally { if (generation.current === request) { busy.current = false; if (active.current) setSaving(false); } }
+  };
 
   const save = async () => {
     if (busy.current) return;
     if (!title.trim()) { setError('Task title is required.'); return; }
     if (title.length > 255) { setError('Task title must be 255 characters or fewer.'); return; }
     if (!workspaces.some((w) => w.id === workspaceId)) { setError('Choose an available workspace before saving.'); return; }
+    const request = generation.current;
     busy.current = true; setSaving(true); setError(null);
     try {
       const options = await service.fetchWorkspaceOptions();
-      if (!active.current) return;
+      if (!active.current || generation.current !== request) return;
       if (!options.ok) { setError(options.error.message); return; }
       setWorkspaces(options.data);
       if (!options.data.some((w) => w.id === workspaceId)) { setError('The selected workspace is no longer available. Choose another workspace.'); return; }
       const result = await service.updateTask(taskId, { title, description: notes === '' ? null : notes, priority, dueDate: dueDate || null, workspaceId, isInbox: inbox });
-      if (!active.current) return;
+      if (!active.current || generation.current !== request) return;
       if (!result.ok) { setError(result.error.message); return; }
       onBack();
-    } catch { if (active.current) setError('Unable to save task. Please try again.'); }
-    finally { busy.current = false; if (active.current) setSaving(false); }
+    } catch { if (active.current && generation.current === request) setError('Unable to save task. Please try again.'); }
+    finally { if (generation.current === request) { busy.current = false; if (active.current) setSaving(false); } }
   };
 
   const shiftMonth = (delta: number) => setMonth((current) => { const d = new Date(current.year, current.month + delta, 1); return { year: d.getFullYear(), month: d.getMonth() }; });
@@ -91,6 +131,12 @@ export function TaskDetail({ taskId, onBack, service = taskService }: Props) {
         <AppText>Status: {task.status === 'active' ? 'Active' : 'Completed'}</AppText>
         <AppText variant="caption">Created: {new Date(task.createdAt).toLocaleDateString()}</AppText>
         {error && <AppText accessibilityRole="alert" style={styles.error}>{error}</AppText>}
+      </AppCard>
+      {notice && <AppText accessibilityLiveRegion="polite">{notice}</AppText>}
+      {!task.archivedAt && <AppButton label={task.status === 'active' ? 'Mark complete' : 'Reopen task'} loading={saving} disabled={saving} onPress={() => void transition()} />}
+      <AppCard style={styles.form}>
+        <AppText variant="cardTitle" accessibilityRole="header">Activity</AppText>
+        {historyLoading ? <AppText>Loading activity.</AppText> : historyError ? <><AppText accessibilityRole="alert">{historyError}</AppText><AppButton label="Retry activity" variant="secondary" onPress={() => void loadHistory(generation.current)} /></> : events.length === 0 ? <AppText>No activity yet.</AppText> : events.map((event) => <View key={event.id}><AppText>{event.eventType === 'completed' ? 'Completed' : 'Reopened'} by Household member</AppText><AppText variant="caption">{new Date(event.occurredAt).toLocaleString()}</AppText></View>)}
       </AppCard>
       <AppButton label="Save changes" loading={saving} onPress={() => void save()} />
       <AppButton label="Cancel" variant="secondary" disabled={saving} onPress={onBack} />

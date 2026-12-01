@@ -187,3 +187,15 @@ test('updates only supplied fields and reports denied or missing atomic writes',
  const missing = setup([reply(null)]);
  expect(await missing.service.updateTask('task-1', { title: 'Edited' })).toMatchObject({ ok: false, error: { code: 'notFound' } });
 });
+
+
+test.each(['completeTask', 'reopenTask'] as const)('%s rejects zero-row and archived transitions', async (method) => {
+ const status = method === 'completeTask' ? 'active' : 'completed';
+ const zero = setup([reply(null), reply(taskRow({ status }))]);
+ expect(await zero.service[method]('task-1')).toMatchObject({ ok: false, error: { code: 'conflict' } });
+ expect((zero.from.mock.results[0].value as Record<string, jest.Mock>).is).toHaveBeenCalledWith('archived_at', null);
+ const archived = setup([reply(null), reply(taskRow({ status, archived_at: '2026-01-01T00:00:00Z' }))]);
+ expect(await archived.service[method]('task-1')).toMatchObject({ ok: false, error: { code: 'conflict' } });
+ const revoked = setup([reply(null), reply(null)]);
+ expect(await revoked.service[method]('task-1')).toMatchObject({ ok: false, error: { code: 'notFound' } });
+});

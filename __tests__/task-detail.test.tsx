@@ -8,7 +8,7 @@ const task: Task = { id: 'task-1', workspaceId: 'w1', createdBy: 'u', title: 'Or
 const workspaces: WorkspaceOption[] = [{ id: 'w1', name: 'Personal', slug: 'p', workspaceType: 'personal', privacy: 'private' }, { id: 'w2', name: 'Home', slug: 'h', workspaceType: 'location', privacy: 'shared' }];
 const ok = <T,>(data: T) => ({ ok: true as const, data });
 const failure = { ok: false as const, error: { code: 'network' as const, message: 'Try again.', retryable: true } };
-function setup() { return { fetchTask: jest.fn(async () => ok(task)), fetchWorkspaceOptions: jest.fn(async () => ok(workspaces)), updateTask: jest.fn(async () => ok(task)) }; }
+function setup() { return { fetchTask: jest.fn(async () => ok(task)), fetchWorkspaceOptions: jest.fn(async () => ok(workspaces)), updateTask: jest.fn(async () => ok(task)), completeTask: jest.fn(async () => ok({ ...task, status: 'completed' as const })), reopenTask: jest.fn(async () => ok(task)), fetchTaskEvents: jest.fn(async () => ok([])) }; }
 
 test('loads the requested task and saves edits together with date-only and placement', async () => {
  const service = setup(); const back = jest.fn();
@@ -107,4 +107,53 @@ test('keeps edits and does not navigate when permission is revoked during the wr
  await fireEvent.press(screen.getByRole('button', { name: 'Save changes' }));
  await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Access revoked.'));
  expect(back).not.toHaveBeenCalled(); expect(screen.getByDisplayValue('Unsaved')).toBeOnTheScreen();
+});
+
+
+test('completes and reopens with server-confirmed history refresh and preserved edits', async () => {
+ const service = setup();
+ service.fetchTaskEvents.mockResolvedValueOnce(ok([])).mockResolvedValueOnce(ok([
+   { id: '2', taskId: 'task-1', eventType: 'completed', actorUserId: 'u', occurredAt: '2026-11-02T12:00:00Z' },
+ ] as never));
+ await render(<TaskDetail taskId="task-1" onBack={jest.fn()} service={service} />);
+ await waitFor(() => expect(screen.getByText('No activity yet.')).toBeOnTheScreen());
+ await fireEvent.changeText(screen.getByLabelText('Notes'), 'Unsaved notes');
+ await fireEvent.press(screen.getByRole('button', { name: 'Mark complete' }));
+ await waitFor(() => expect(screen.getByText('Task completed.')).toBeOnTheScreen());
+ expect(screen.getByText('Completed by Household member')).toBeOnTheScreen();
+ expect(screen.getByText(new Date('2026-11-02T12:00:00Z').toLocaleString())).toBeOnTheScreen();
+ expect(screen.getByDisplayValue('Unsaved notes')).toBeOnTheScreen();
+ await fireEvent.press(screen.getByRole('button', { name: 'Reopen task' }));
+ await waitFor(() => expect(screen.getByText('Task reopened.')).toBeOnTheScreen());
+ expect(service.reopenTask).toHaveBeenCalledTimes(1); expect(service.fetchTaskEvents).toHaveBeenCalledTimes(3);
+});
+
+test.each(['active', 'completed'] as const)('blocks duplicate %s transitions and retains details on failed write', async (status) => {
+ const service = setup(); let resolve!: (value: typeof failure) => void;
+ service.fetchTask.mockResolvedValue(ok({ ...task, status }));
+ const action = status === 'active' ? service.completeTask : service.reopenTask;
+ action.mockReturnValueOnce(new Promise<typeof failure>((done) => { resolve = done; }) as never);
+ await render(<TaskDetail taskId="task-1" onBack={jest.fn()} service={service} />);
+ await waitFor(() => expect(screen.getByDisplayValue('Original')).toBeOnTheScreen());
+ const label = status === 'active' ? 'Mark complete' : 'Reopen task';
+ await fireEvent.press(screen.getByRole('button', { name: label }));
+ await fireEvent.press(screen.getByRole('button', { name: label }));
+ expect(action).toHaveBeenCalledTimes(1);
+ await act(() => resolve(failure));
+ await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Try again.'));
+ expect(screen.getByDisplayValue('Original')).toBeOnTheScreen();
+ expect(screen.queryByText('Task completed.')).toBeNull();
+});
+
+test('shows activity errors independently and sorts server events on retry', async () => {
+ const service = setup(); service.fetchTaskEvents.mockResolvedValueOnce(failure as never).mockResolvedValueOnce(ok([
+  { id: 'a', taskId: 'task-1', eventType: 'completed', actorUserId: 'u', occurredAt: '2026-01-01T00:00:00Z' },
+  { id: 'b', taskId: 'task-1', eventType: 'reopened', actorUserId: 'v', occurredAt: '2026-02-01T00:00:00Z' },
+ ] as never));
+ await render(<TaskDetail taskId="task-1" onBack={jest.fn()} service={service} />);
+ await waitFor(() => expect(screen.getByRole('button', { name: 'Retry activity' })).toBeOnTheScreen());
+ expect(screen.getByDisplayValue('Original')).toBeOnTheScreen();
+ await fireEvent.press(screen.getByRole('button', { name: 'Retry activity' }));
+ await waitFor(() => expect(screen.getByText('Reopened by Household member')).toBeOnTheScreen());
+ expect(screen.getByText('Completed by Household member')).toBeOnTheScreen();
 });

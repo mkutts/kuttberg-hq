@@ -271,11 +271,12 @@ export function createTaskService(getClient: () => SupabaseClient = getSupabaseC
 
   async function transition(taskId: string, from: TaskStatus, to: TaskStatus): Promise<TaskResult<Task>> {
     return run(async (client) => {
-      const result = await one(client.from('tasks').update({ status: to }).eq('id', taskId).eq('status', from).select(taskColumns).maybeSingle());
+      const result = await one(client.from('tasks').update({ status: to }).eq('id', taskId).eq('status', from).is('archived_at', null).select(taskColumns).maybeSingle());
       if (result.ok || result.error.code !== 'notFound') return result;
       const current = await one(client.from('tasks').select(taskColumns).eq('id', taskId).maybeSingle());
+      if (current.ok && current.data.archivedAt) return failure('conflict', 'This task is archived and cannot be changed.');
       if (current.ok && current.data.status === to) return failure('conflict', `Task is already ${to}.`);
-      return current;
+      return current.ok ? failure('conflict', 'Task changed before the update. Refresh and try again.') : current;
     });
   }
 }
